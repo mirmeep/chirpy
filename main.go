@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"encoding/json"
 	"strings"
+	_ "github.com/lib/pq"
 )
 
 type apiConfig struct {
