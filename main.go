@@ -7,6 +7,7 @@ import (
 	"log"
 	"sync/atomic"
 	"encoding/json"
+	"strings"
 )
 
 type apiConfig struct {
@@ -59,12 +60,27 @@ func (cfg *apiConfig) handlerValidate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	bodyLength := len(msg.Body)
+	cleaned := cleanMsg(msg.Body)
 
 	if bodyLength > 140 {
 		respondWithError(w, 400, "Chirp is too long")
 	} else {
-		respondWithJSON(w, 200)
+		respondWithJSON(w, 200, cleaned)
 	}
+}
+
+func cleanMsg(msg string) string {
+	splitMsg := strings.Split(msg, " ")
+	for i, word := range splitMsg {
+		w := strings.ToLower(word)
+		fmt.Println(w)
+		if w == "kerfuffle" || w == "sharbert" || w == "fornax" {
+			splitMsg[i] = "****"
+			fmt.Println("hi")
+		}
+	}
+
+	return strings.Join(splitMsg, " ")
 }
 
 func respondWithError(w http.ResponseWriter, code int, msg string) {
@@ -88,13 +104,13 @@ func respondWithError(w http.ResponseWriter, code int, msg string) {
 	w.Write(data)
 }
 
-func respondWithJSON(w http.ResponseWriter, code int) {
+func respondWithJSON(w http.ResponseWriter, code int, cleanedBody string) {
 	type returnVal struct {
-		IsValid bool `json:"valid"`
+		CleanedBody string `json:"cleaned_body"`
 	}
 
 	respBody := returnVal{
-		IsValid: true,
+		CleanedBody: cleanedBody,
 	}
 
 	data, err := json.Marshal(respBody)
