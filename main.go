@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/mirmeep/chirpy/internal/database"
 	"fmt"
 	"net/http"
 	"time"
@@ -9,10 +10,48 @@ import (
 	"encoding/json"
 	"strings"
 	_ "github.com/lib/pq"
+	"github.com/joho/godotenv"
+	"database/sql"
+	"os"
 )
 
 type apiConfig struct {
 	fileserverHits atomic.Int32
+	db *database.Queries
+}
+
+func main() {
+	godotenv.Load()
+	dbURL := os.Getenv("DB_URL")
+
+	_, err := sql.Open("postgres", dbURL)
+	if err != nil {
+		fmt.Println("could not open database: %w", err)
+	}
+
+	//dbQueries := database.New(db)
+
+	var apiCfg apiConfig
+	mux := http.NewServeMux()
+	handler := http.FileServer(http.Dir("."))
+
+	mux.Handle("/app/", http.StripPrefix("/app", apiCfg.middlewareMetricsInc(handler)))
+	
+	mux.HandleFunc("GET  /admin/metrics", 		apiCfg.handlerMetrics)
+	mux.HandleFunc("POST /admin/reset",   		apiCfg.handlerReset)
+	mux.HandleFunc("GET  /api/healthz", 		apiCfg.handlerHealthz)
+	mux.HandleFunc("POST /api/validate_chirp", 	apiCfg.handlerValidate)
+
+	srv := http.Server{
+		Addr:         ":8080",
+		ReadTimeout:  15 * time.Second,
+		WriteTimeout: 15 * time.Second,
+		// Use CrossOriginProtection.Handler to block all non-safe cross-origin
+		// browser requests to mux.
+		Handler: http.NewCrossOriginProtection().Handler(mux),
+	}
+
+	log.Fatal(srv.ListenAndServe())
 }
 
 func (cfg *apiConfig) middlewareMetricsInc(next http.Handler) http.Handler {
@@ -124,28 +163,4 @@ func respondWithJSON(w http.ResponseWriter, code int, cleanedBody string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	w.Write(data)
-}
-
-func main() {
-	var apiCfg apiConfig
-	mux := http.NewServeMux()
-	handler := http.FileServer(http.Dir("."))
-
-	mux.Handle("/app/", http.StripPrefix("/app", apiCfg.middlewareMetricsInc(handler)))
-	
-	mux.HandleFunc("GET  /admin/metrics", 		apiCfg.handlerMetrics)
-	mux.HandleFunc("POST /admin/reset",   		apiCfg.handlerReset)
-	mux.HandleFunc("GET  /api/healthz", 		apiCfg.handlerHealthz)
-	mux.HandleFunc("POST /api/validate_chirp", 	apiCfg.handlerValidate)
-
-	srv := http.Server{
-		Addr:         ":8080",
-		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 15 * time.Second,
-		// Use CrossOriginProtection.Handler to block all non-safe cross-origin
-		// browser requests to mux.
-		Handler: http.NewCrossOriginProtection().Handler(mux),
-	}
-
-	log.Fatal(srv.ListenAndServe())
 }
