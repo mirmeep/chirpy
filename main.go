@@ -18,20 +18,25 @@ import (
 type apiConfig struct {
 	fileserverHits atomic.Int32
 	db *database.Queries
+	platform string
 }
 
 func main() {
 	godotenv.Load()
 	dbURL := os.Getenv("DB_URL")
 
-	_, err := sql.Open("postgres", dbURL)
+	db, err := sql.Open("postgres", dbURL)
 	if err != nil {
 		fmt.Println("could not open database: %w", err)
 	}
 
-	//dbQueries := database.New(db)
+	dbQueries := database.New(db)
 
 	var apiCfg apiConfig
+
+	apiCfg.platform = os.Getenv("PLATFORM")
+	apiCfg.db = dbQueries
+
 	mux := http.NewServeMux()
 	handler := http.FileServer(http.Dir("."))
 
@@ -41,6 +46,7 @@ func main() {
 	mux.HandleFunc("POST /admin/reset",   		apiCfg.handlerReset)
 	mux.HandleFunc("GET  /api/healthz", 		apiCfg.handlerHealthz)
 	mux.HandleFunc("POST /api/validate_chirp", 	apiCfg.handlerValidate)
+	mux.HandleFunc("POST /api/users",			apiCfg.handlerUsers)
 
 	srv := http.Server{
 		Addr:         ":8080",
@@ -61,6 +67,50 @@ func (cfg *apiConfig) middlewareMetricsInc(next http.Handler) http.Handler {
 	})
 }
 
+func (cfg *apiConfig) handlerUsers(w http.ResponseWriter, r *http.Request) {
+	type user struct{
+		Email string `json:"email"`
+	}	
+
+	decoder := json.NewDecoder(r.Body)
+    u := user{}
+    err := decoder.Decode(&u)
+    if err != nil {
+		log.Printf("Error decoding parameters: %s", err)
+		w.WriteHeader(500)
+		return
+    }
+
+	createdUser, err := cfg.db.CreateUser(r.Context(), u.Email)
+	if err != nil {
+		log.Printf("Error creating user: %s", err)
+		w.WriteHeader(500)
+		return
+	}
+
+	type returnVals struct {
+		ID string `json:"id"`
+        CreatedAt time.Time `json:"created_at"`
+		UpdatedAt time.Time `json:"updated_at"`
+		Email string `json:"email"`
+    }
+    respBody := returnVals{
+		ID: createdUser.ID.String(),
+        CreatedAt: time.Now(),
+		UpdatedAt: time.Now(),
+        Email: createdUser.Email,
+    }
+    dat, err := json.Marshal(respBody)
+	if err != nil {
+			log.Printf("Error marshalling JSON: %s", err)
+			w.WriteHeader(500)
+			return
+	}
+    w.Header().Set("Content-Type", "application/json")
+    w.WriteHeader(201)
+    w.Write(dat)
+}
+
 func (cfg *apiConfig) handlerMetrics(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
@@ -73,10 +123,21 @@ func (cfg *apiConfig) handlerMetrics(w http.ResponseWriter, r *http.Request) {
 }
 
 func (cfg *apiConfig) handlerReset(w http.ResponseWriter, r *http.Request) {
+	if (cfg.platform != "dev") {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+
+	_, err := cfg.db.DeleteUsers(r.Context())
+	if err != nil {
+		log.Printf("Could not reset users database: %s", err)
+		return
+	}
 	cfg.fileserverHits.Store(0)
 	w.Header().Set("Hits", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(fmt.Sprintf("Hits: %v", cfg.fileserverHits.Load())))
+
 }
 
 func (cfg *apiConfig) handlerHealthz(w http.ResponseWriter, r *http.Request) {

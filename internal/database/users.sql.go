@@ -7,7 +7,6 @@ package database
 
 import (
 	"context"
-	"database/sql"
 )
 
 const createUser = `-- name: CreateUser :one
@@ -21,7 +20,7 @@ VALUES (
 RETURNING id, created_at, updated_at, email
 `
 
-func (q *Queries) CreateUser(ctx context.Context, email sql.NullString) (User, error) {
+func (q *Queries) CreateUser(ctx context.Context, email string) (User, error) {
 	row := q.db.QueryRowContext(ctx, createUser, email)
 	var i User
 	err := row.Scan(
@@ -31,4 +30,36 @@ func (q *Queries) CreateUser(ctx context.Context, email sql.NullString) (User, e
 		&i.Email,
 	)
 	return i, err
+}
+
+const deleteUsers = `-- name: DeleteUsers :many
+DELETE FROM users RETURNING id, created_at, updated_at, email
+`
+
+func (q *Queries) DeleteUsers(ctx context.Context) ([]User, error) {
+	rows, err := q.db.QueryContext(ctx, deleteUsers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []User
+	for rows.Next() {
+		var i User
+		if err := rows.Scan(
+			&i.ID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Email,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
