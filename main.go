@@ -43,11 +43,13 @@ func main() {
 
 	mux.Handle("/app/", http.StripPrefix("/app", apiCfg.middlewareMetricsInc(handler)))
 	
-	mux.HandleFunc("GET  /admin/metrics", 		apiCfg.handlerMetrics)
-	mux.HandleFunc("POST /admin/reset",   		apiCfg.handlerReset)
-	mux.HandleFunc("GET  /api/healthz", 		apiCfg.handlerHealthz)
-	mux.HandleFunc("POST /api/users",			apiCfg.handlerUsers)
-	mux.HandleFunc("POST /api/chirps",			apiCfg.handlerChirps)
+	mux.HandleFunc("GET  	/admin/metrics", 		apiCfg.handlerMetrics)
+	mux.HandleFunc("POST 	/admin/reset",   		apiCfg.handlerReset)
+	mux.HandleFunc("GET  	/api/healthz", 			apiCfg.handlerHealthz)
+	mux.HandleFunc("POST 	/api/users",			apiCfg.handlerUsers)
+	mux.HandleFunc("POST 	/api/chirps",			apiCfg.handlerChirps)
+	mux.HandleFunc("GET		/api/chirps",			apiCfg.handlerGetChirps)
+	mux.HandleFunc("GET 	/api/chirps/{chirpID}",	apiCfg.handlerGetChirp)
 
 	srv := http.Server{
 		Addr:         ":8080",
@@ -66,6 +68,91 @@ func (cfg *apiConfig) middlewareMetricsInc(next http.Handler) http.Handler {
 		cfg.fileserverHits.Add(1)
 		next.ServeHTTP(w, r)
 	})
+}
+
+func(cfg *apiConfig) handlerGetChirp(w http.ResponseWriter, r *http.Request) {
+	type returnChirp struct {
+		ID uuid.UUID `json:"id"`
+        CreatedAt time.Time `json:"created_at"`
+		UpdatedAt time.Time `json:"updated_at"`
+		Body string `json:"body"`
+		UserID uuid.UUID `json:"user_id"`
+	}
+	
+	id := r.PathValue("chirpID")
+
+	parsedID, err := uuid.Parse(id)
+	if err != nil {
+		fmt.Printf("Could not parse ID to uuid: %s", err)
+		w.WriteHeader(500)
+		return
+	}
+
+	chirp, err := cfg.db.GetChirpById(r.Context(), parsedID)
+	if err != nil {
+		log.Printf("Could not find chirp: %s", err)
+		w.WriteHeader(http.StatusNotFound)
+		return	
+	}
+
+	respChirp := returnChirp{
+		ID: chirp.ID,
+		CreatedAt: chirp.CreatedAt,
+		UpdatedAt: chirp.UpdatedAt,
+		Body: chirp.Body,
+		UserID: chirp.UserID,
+	}
+
+	data, err := json.Marshal(respChirp)
+	if err != nil {
+		log.Printf("Error marshalling JSON: %s", err)
+		w.WriteHeader(500)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	w.Write(data)
+}
+
+func (cfg *apiConfig) handlerGetChirps(w http.ResponseWriter, r *http.Request) {
+	type returnChirp struct {
+		ID uuid.UUID `json:"id"`
+        CreatedAt time.Time `json:"created_at"`
+		UpdatedAt time.Time `json:"updated_at"`
+		Body string `json:"body"`
+		UserID uuid.UUID `json:"user_id"`
+	}
+	
+	chirps, err := cfg.db.GetChirps(r.Context())
+	if err != nil {
+		log.Printf("Error getting chirps: %s", err)
+		w.WriteHeader(500)
+		return
+	}
+
+	returnChirps := []returnChirp{}
+	for _, chirp := range chirps {
+		respChirp := returnChirp{
+			ID: chirp.ID,
+			CreatedAt: chirp.CreatedAt,
+			UpdatedAt: chirp.UpdatedAt,
+			Body: chirp.Body,
+			UserID: chirp.UserID,
+		}
+		returnChirps = append(returnChirps, respChirp)
+	}
+
+	data, err := json.Marshal(returnChirps)
+	if err != nil {
+		log.Printf("Error marshalling JSON: %s", err)
+		w.WriteHeader(500)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	w.Write(data)
 }
 
 func (cfg *apiConfig) handlerChirps(w http.ResponseWriter, r *http.Request) {
