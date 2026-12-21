@@ -13,6 +13,7 @@ import (
 	"github.com/joho/godotenv"
 	"database/sql"
 	"os"
+	"github.com/google/uuid"
 )
 
 type apiConfig struct {
@@ -45,8 +46,8 @@ func main() {
 	mux.HandleFunc("GET  /admin/metrics", 		apiCfg.handlerMetrics)
 	mux.HandleFunc("POST /admin/reset",   		apiCfg.handlerReset)
 	mux.HandleFunc("GET  /api/healthz", 		apiCfg.handlerHealthz)
-	mux.HandleFunc("POST /api/validate_chirp", 	apiCfg.handlerValidate)
 	mux.HandleFunc("POST /api/users",			apiCfg.handlerUsers)
+	mux.HandleFunc("POST /api/chirps",			apiCfg.handlerChirps)
 
 	srv := http.Server{
 		Addr:         ":8080",
@@ -65,6 +66,66 @@ func (cfg *apiConfig) middlewareMetricsInc(next http.Handler) http.Handler {
 		cfg.fileserverHits.Add(1)
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (cfg *apiConfig) handlerChirps(w http.ResponseWriter, r *http.Request) {
+	type message struct{
+		Body string `json:"body"`
+		UserID uuid.UUID `json:"user_id"`
+	}
+
+	type returnChirp struct {
+		ID uuid.UUID `json:"id"`
+        CreatedAt time.Time `json:"created_at"`
+		UpdatedAt time.Time `json:"updated_at"`
+		Body string `json:"body"`
+		UserID uuid.UUID `json:"user_id"`
+	}
+	
+	decoder := json.NewDecoder(r.Body)
+	msg := message{}
+	err := decoder.Decode(&msg)
+	if err != nil {
+		log.Printf("Error decoding parameters: %s", err)
+		w.WriteHeader(500)
+		return
+	}
+
+	bodyLength := len(msg.Body)
+	cleaned := cleanMsg(msg.Body)
+
+	if bodyLength > 140 {
+		respondWithError(w, 400, "Chirp is too long")
+		return
+	} 
+
+	createdChirp, err := cfg.db.CreateChirp(r.Context(), database.CreateChirpParams{
+		Body: cleaned,
+		UserID: msg.UserID,
+	})
+
+	if err != nil {
+		log.Printf("Error creating chirp: %s", err)
+		w.WriteHeader(500)
+		return
+	}
+
+	respBody := returnChirp{
+		ID: createdChirp.ID,
+        CreatedAt: time.Now(),
+		UpdatedAt: time.Now(),
+        Body: createdChirp.Body,
+		UserID: createdChirp.UserID,
+    }
+    dat, err := json.Marshal(respBody)
+	if err != nil {
+			log.Printf("Error marshalling JSON: %s", err)
+			w.WriteHeader(500)
+			return
+	}
+    w.Header().Set("Content-Type", "application/json")
+    w.WriteHeader(201)
+    w.Write(dat)
 }
 
 func (cfg *apiConfig) handlerUsers(w http.ResponseWriter, r *http.Request) {
@@ -144,30 +205,6 @@ func (cfg *apiConfig) handlerHealthz(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("OK"))
-}
-
-func (cfg *apiConfig) handlerValidate(w http.ResponseWriter, r *http.Request) {
-	type message struct{
-		Body string `json:"body"`
-	}
-	
-	decoder := json.NewDecoder(r.Body)
-	msg := message{}
-	err := decoder.Decode(&msg)
-	if err != nil {
-		log.Printf("Error decoding parameters: %s", err)
-		w.WriteHeader(500)
-		return
-	}
-
-	bodyLength := len(msg.Body)
-	cleaned := cleanMsg(msg.Body)
-
-	if bodyLength > 140 {
-		respondWithError(w, 400, "Chirp is too long")
-	} else {
-		respondWithJSON(w, 200, cleaned)
-	}
 }
 
 func cleanMsg(msg string) string {
