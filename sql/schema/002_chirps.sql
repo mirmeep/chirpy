@@ -7,6 +7,3 @@ CREATE TABLE chirps (
     user_id UUID NOT NULL,
     CONSTRAINT fk_chirps FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
 );
-
--- +goose Down
-DROP TABLE chirps;

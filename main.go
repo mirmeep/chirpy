@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/mirmeep/chirpy/internal/database"
+	"github.com/mirmeep/chirpy/internal/auth"
 	"fmt"
 	"net/http"
 	"time"
@@ -50,7 +51,8 @@ func main() {
 	mux.HandleFunc("POST 	/api/chirps",			apiCfg.handlerChirps)
 	mux.HandleFunc("GET		/api/chirps",			apiCfg.handlerGetChirps)
 	mux.HandleFunc("GET 	/api/chirps/{chirpID}",	apiCfg.handlerGetChirp)
-
+	mux.HandleFunc("POST	/api/login",			apiCfg.handlerLogin)
+	
 	srv := http.Server{
 		Addr:         ":8080",
 		ReadTimeout:  15 * time.Second,
@@ -68,6 +70,52 @@ func (cfg *apiConfig) middlewareMetricsInc(next http.Handler) http.Handler {
 		cfg.fileserverHits.Add(1)
 		next.ServeHTTP(w, r)
 	})
+}
+
+func(cfg *apiConfig) handlerLogin(w http.ResponseWriter, r *http.Request) {
+	type login struct{
+		Password string `json:"password"`
+		Email string `json:"email"`
+	}	
+
+	decoder := json.NewDecoder(r.Body)
+	loginInfo := login{}
+	err := decoder.Decode(&loginInfo)
+	if err != nil {
+		log.Printf("Error decoding parameters: %s", err)
+		w.WriteHeader(500)
+		return
+	}
+
+	user, err := cfg.db.GetUserByEmail(r.Context(), loginInfo.Email)
+
+	match, err := auth.CheckPasswordHash(loginInfo.Password, user.HashedPassword)
+	if err != nil || !match {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+
+	type returnUser struct {
+		ID string `json:"id"`
+        CreatedAt time.Time `json:"created_at"`
+		UpdatedAt time.Time `json:"updated_at"`
+		Email string `json:"email"`
+    }
+    respBody := returnUser{
+		ID: user.ID.String(),
+        CreatedAt: time.Now(),
+		UpdatedAt: time.Now(),
+        Email: user.Email,
+    }
+    dat, err := json.Marshal(respBody)
+	if err != nil {
+		log.Printf("Error marshalling JSON: %s", err)
+		w.WriteHeader(500)
+		return
+	}
+    w.Header().Set("Content-Type", "application/json")
+    w.WriteHeader(http.StatusOK)
+    w.Write(dat)
 }
 
 func(cfg *apiConfig) handlerGetChirp(w http.ResponseWriter, r *http.Request) {
@@ -217,6 +265,7 @@ func (cfg *apiConfig) handlerChirps(w http.ResponseWriter, r *http.Request) {
 
 func (cfg *apiConfig) handlerUsers(w http.ResponseWriter, r *http.Request) {
 	type user struct{
+		Password string `json:"password"`
 		Email string `json:"email"`
 	}	
 
@@ -229,7 +278,15 @@ func (cfg *apiConfig) handlerUsers(w http.ResponseWriter, r *http.Request) {
 		return
     }
 
-	createdUser, err := cfg.db.CreateUser(r.Context(), u.Email)
+	hashedPassword, err := auth.HashPassword(u.Password)
+	if err != nil {
+		log.Printf("Error hashing password: %s", err)
+	}
+
+	createdUser, err := cfg.db.CreateUser(r.Context(), database.CreateUserParams{
+		Email: u.Email,
+		HashedPassword: hashedPassword,
+	})
 	if err != nil {
 		log.Printf("Error creating user: %s", err)
 		w.WriteHeader(500)
@@ -250,9 +307,9 @@ func (cfg *apiConfig) handlerUsers(w http.ResponseWriter, r *http.Request) {
     }
     dat, err := json.Marshal(respBody)
 	if err != nil {
-			log.Printf("Error marshalling JSON: %s", err)
-			w.WriteHeader(500)
-			return
+		log.Printf("Error marshalling JSON: %s", err)
+		w.WriteHeader(500)
+		return
 	}
     w.Header().Set("Content-Type", "application/json")
     w.WriteHeader(201)
