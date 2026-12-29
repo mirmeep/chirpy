@@ -79,7 +79,6 @@ func(cfg *apiConfig) handlerLogin(w http.ResponseWriter, r *http.Request) {
 	type login struct{
 		Password string `json:"password"`
 		Email string `json:"email"`
-		ExpiresInSeconds int `json:"expires_in_seconds"`
 	}	
 
 	decoder := json.NewDecoder(r.Body)
@@ -99,19 +98,21 @@ func(cfg *apiConfig) handlerLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var expires time.Duration
-	if loginInfo.ExpiresInSeconds == 0 || time.Duration(loginInfo.ExpiresInSeconds) * time.Second > time.Hour {
-		expires = time.Hour
-	} else {
-		expires = time.Duration(loginInfo.ExpiresInSeconds) * time.Second
-	}
-
-	token, err := auth.MakeJWT(user.ID, cfg.secret, expires)
+	token, err := auth.MakeJWT(user.ID, cfg.secret, time.Hour)
 	if err != nil {
 		log.Printf("Error generating token: %s", err)
 		w.WriteHeader(500)
 		return
 	}
+
+	refreshToken := auth.MakeRefreshToken()
+
+	createdRefreshToken, err := cfg.db.CreateRefreshToken(r.Context(), database.CreateRefreshTokenParams{
+		Token: refreshToken,
+		UserID: user.ID,
+		ExpiresAt: time.Now().UTC().AddDate(0, 0, 60),
+		RevokedAt: sql.NullTime{Time: time.Now(), Valid: false},
+	})
 
 	type returnUser struct {
 		ID string `json:"id"`
@@ -119,6 +120,7 @@ func(cfg *apiConfig) handlerLogin(w http.ResponseWriter, r *http.Request) {
 		UpdatedAt time.Time `json:"updated_at"`
 		Email string `json:"email"`
 		Token string `json:"token"`
+		Refresh_Token string `json:"refresh_token"`
     }
     respBody := returnUser{
 		ID: user.ID.String(),
@@ -126,6 +128,7 @@ func(cfg *apiConfig) handlerLogin(w http.ResponseWriter, r *http.Request) {
 		UpdatedAt: time.Now(),
         Email: user.Email,
 		Token: token,
+		Refresh_Token: createdRefreshToken.Token,
     }
     dat, err := json.Marshal(respBody)
 	if err != nil {
