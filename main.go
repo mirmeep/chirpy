@@ -55,7 +55,9 @@ func main() {
 	mux.HandleFunc("GET		/api/chirps",			apiCfg.handlerGetChirps)
 	mux.HandleFunc("GET 	/api/chirps/{chirpID}",	apiCfg.handlerGetChirp)
 	mux.HandleFunc("POST	/api/login",			apiCfg.handlerLogin)
-	
+	mux.HandleFunc("POST 	/api/refresh",			apiCfg.handlerRefresh)
+	mux.HandleFunc("POST	/api/revoke",			apiCfg.handlerRevoke)
+
 	srv := http.Server{
 		Addr:         ":8080",
 		ReadTimeout:  15 * time.Second,
@@ -73,6 +75,64 @@ func (cfg *apiConfig) middlewareMetricsInc(next http.Handler) http.Handler {
 		cfg.fileserverHits.Add(1)
 		next.ServeHTTP(w, r)
 	})
+}
+
+func(cfg *apiConfig) handlerRevoke(w http.ResponseWriter, r *http.Request) {
+	refreshToken, err := auth.GetBearerToken(r.Header)
+	if err != nil {
+		log.Printf("Error getting bearer token: %s", err)
+		w.WriteHeader(401)
+		return		
+	}
+
+	err = cfg.db.RevokeRefreshToken(r.Context(), refreshToken)	
+	if err != nil {
+		log.Printf("Error revoking refresh token in the database: %s", err)
+		w.WriteHeader(401)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+func(cfg *apiConfig) handlerRefresh(w http.ResponseWriter, r *http.Request) {
+	refreshToken, err := auth.GetBearerToken(r.Header)
+	if err != nil {
+		log.Printf("Error getting bearer token: %s", err)
+		w.WriteHeader(401)
+		return		
+	}
+
+	user, err := cfg.db.GetUserByRefreshToken(r.Context(), refreshToken)
+	if err != nil {
+		log.Printf("Error getting refresh token: %s", err)
+		w.WriteHeader(401)
+		return		
+	}	
+
+	token, err := auth.MakeJWT(user.ID, cfg.secret, time.Hour)
+	if err != nil {
+		log.Printf("Error generating token: %s", err)
+		w.WriteHeader(500)
+		return
+	}
+
+	type returnToken struct {
+		Token string `json:"token"`
+	}
+
+	respBody := returnToken{
+		Token: token,
+    }
+
+	dat, err := json.Marshal(respBody)
+	if err != nil {
+		log.Printf("Error marshalling JSON: %s", err)
+		w.WriteHeader(500)
+		return
+	}
+    w.Header().Set("Content-Type", "application/json")
+    w.WriteHeader(http.StatusOK)
+    w.Write(dat)
 }
 
 func(cfg *apiConfig) handlerLogin(w http.ResponseWriter, r *http.Request) {
