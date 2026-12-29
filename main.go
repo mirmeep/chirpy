@@ -21,11 +21,13 @@ type apiConfig struct {
 	fileserverHits atomic.Int32
 	db *database.Queries
 	platform string
+	secret string
 }
 
 func main() {
 	godotenv.Load()
 	dbURL := os.Getenv("DB_URL")
+	jwtSecret := os.Getenv("SECRET")
 
 	db, err := sql.Open("postgres", dbURL)
 	if err != nil {
@@ -38,6 +40,7 @@ func main() {
 
 	apiCfg.platform = os.Getenv("PLATFORM")
 	apiCfg.db = dbQueries
+	apiCfg.secret = jwtSecret
 
 	mux := http.NewServeMux()
 	handler := http.FileServer(http.Dir("."))
@@ -76,6 +79,7 @@ func(cfg *apiConfig) handlerLogin(w http.ResponseWriter, r *http.Request) {
 	type login struct{
 		Password string `json:"password"`
 		Email string `json:"email"`
+		ExpiresInSeconds int `json:"expires_in_seconds"`
 	}	
 
 	decoder := json.NewDecoder(r.Body)
@@ -95,17 +99,33 @@ func(cfg *apiConfig) handlerLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var expires time.Duration
+	if loginInfo.ExpiresInSeconds == 0 || time.Duration(loginInfo.ExpiresInSeconds) * time.Second > time.Hour {
+		expires = time.Hour
+	} else {
+		expires = time.Duration(loginInfo.ExpiresInSeconds) * time.Second
+	}
+
+	token, err := auth.MakeJWT(user.ID, cfg.secret, expires)
+	if err != nil {
+		log.Printf("Error generating token: %s", err)
+		w.WriteHeader(500)
+		return
+	}
+
 	type returnUser struct {
 		ID string `json:"id"`
         CreatedAt time.Time `json:"created_at"`
 		UpdatedAt time.Time `json:"updated_at"`
 		Email string `json:"email"`
+		Token string `json:"token"`
     }
     respBody := returnUser{
 		ID: user.ID.String(),
         CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
         Email: user.Email,
+		Token: token,
     }
     dat, err := json.Marshal(respBody)
 	if err != nil {
@@ -209,6 +229,20 @@ func (cfg *apiConfig) handlerChirps(w http.ResponseWriter, r *http.Request) {
 		UserID uuid.UUID `json:"user_id"`
 	}
 
+	token, err := auth.GetBearerToken(r.Header)
+	if err != nil {
+		log.Printf("Error getting bearer token: %s", err)
+		w.WriteHeader(500)
+		return		
+	}
+
+	validUUID, err := auth.ValidateJWT(token, cfg.secret)
+	if err != nil {
+		log.Printf("Token invalid: %s", err)
+		w.WriteHeader(401)
+		return		
+	}
+
 	type returnChirp struct {
 		ID uuid.UUID `json:"id"`
         CreatedAt time.Time `json:"created_at"`
@@ -219,7 +253,7 @@ func (cfg *apiConfig) handlerChirps(w http.ResponseWriter, r *http.Request) {
 	
 	decoder := json.NewDecoder(r.Body)
 	msg := message{}
-	err := decoder.Decode(&msg)
+	err = decoder.Decode(&msg)
 	if err != nil {
 		log.Printf("Error decoding parameters: %s", err)
 		w.WriteHeader(500)
@@ -236,7 +270,7 @@ func (cfg *apiConfig) handlerChirps(w http.ResponseWriter, r *http.Request) {
 
 	createdChirp, err := cfg.db.CreateChirp(r.Context(), database.CreateChirpParams{
 		Body: cleaned,
-		UserID: msg.UserID,
+		UserID: validUUID,
 	})
 
 	if err != nil {

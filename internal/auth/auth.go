@@ -6,7 +6,20 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"time"
+	"net/http"
+	"strings"
 )
+
+func GetBearerToken(headers http.Header) (string, error) {
+	bearer := headers.Get("Authorization")
+	if bearer == "" {
+		return "", fmt.Errorf("Could not get auth")
+	}
+
+	trimmedBearer := strings.TrimSpace(strings.TrimPrefix(bearer, "Bearer "))
+
+	return trimmedBearer, nil
+}
 
 func ValidateJWT(tokenString, tokenSecret string) (uuid.UUID, error) {
 	token, err := jwt.ParseWithClaims(tokenString, &jwt.RegisteredClaims{}, func(token *jwt.Token) (any, error) {
